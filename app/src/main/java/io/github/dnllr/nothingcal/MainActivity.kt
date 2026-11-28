@@ -10,6 +10,7 @@ import android.content.ContentValues
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.provider.CalendarContract
+import android.view.View
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
@@ -41,6 +42,30 @@ class MainActivity : ComponentActivity() {
 
     // Calendario da attivare in attesa del permesso di scrittura
     private var pendingFix: HiddenCalendar? = null
+
+    private lateinit var locationStatus: TextView
+    private var locationSwitch: Switch? = null
+
+    // Permesso di posizione approssimativa per il meteo
+    private val locationPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            WidgetSettings.setBool(this, WidgetSettings.USE_LOCATION, true)
+            WeatherRepository.refreshLocation(this) {
+                lifecycleScope.launch { CalendarWidget.refreshAll(this@MainActivity) }
+            }
+        } else {
+            WidgetSettings.setBool(this, WidgetSettings.USE_LOCATION, false)
+            locationSwitch?.isChecked = false
+        }
+        updateLocationStatus()
+    }
+
+    // "Consenti sempre": il widget aggiorna la posizione anche senza aprire l'app
+    private val backgroundLocationPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { updateLocationStatus() }
 
     private val writePermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -141,7 +166,35 @@ class MainActivity : ComponentActivity() {
             WidgetSettings.setBool(this, WidgetSettings.WEATHER, it)
         })
 
-        // Città per il meteo: la cerco su Open-Meteo per conferma
+        // Meteo dalla posizione del telefono
+        locationStatus = TextView(this).apply { textSize = 14f }
+        val allowAlways = Button(this).apply {
+            text = "Consenti sempre la posizione"
+            setOnClickListener {
+                // Da Android 11 si apre la pagina dei permessi: scegli "Consenti sempre"
+                backgroundLocationPermission.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+            }
+        }
+        locationAlwaysButton = allowAlways
+        locationSwitch = toggle(
+            "Meteo dalla posizione del telefono", WidgetSettings.useLocation(this)
+        ) { on ->
+            if (on && !WeatherRepository.hasLocationPermission(this)) {
+                locationPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+            } else {
+                WidgetSettings.setBool(this, WidgetSettings.USE_LOCATION, on)
+                if (on) WeatherRepository.refreshLocation(this) {
+                    lifecycleScope.launch { CalendarWidget.refreshAll(this@MainActivity) }
+                }
+                updateLocationStatus()
+            }
+        }
+        box.addView(locationSwitch)
+        box.addView(locationStatus)
+        box.addView(allowAlways)
+        updateLocationStatus()
+
+        // Città per il meteo (o di riserva se la posizione non c'è): la cerco su Open-Meteo per conferma
         val cityStatus = TextView(this).apply {
             textSize = 14f
             val city = WidgetSettings.city(this@MainActivity)
@@ -178,6 +231,33 @@ class MainActivity : ComponentActivity() {
         box.addView(cityField)
         box.addView(citySave)
         return box
+    }
+
+    private var locationAlwaysButton: Button? = null
+
+    // Spiega da dove arriva il meteo e mostra "Consenti sempre" solo se serve
+    private fun updateLocationStatus() {
+        if (!::locationStatus.isInitialized) return
+        val on = WidgetSettings.useLocation(this) && WeatherRepository.hasLocationPermission(this)
+        val always = checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        locationStatus.text = when {
+            !on -> "Il meteo usa la città qui sotto"
+            always -> "Posizione: il meteo segue i tuoi spostamenti"
+            else -> "Posizione: aggiornata quando apri l'app. Con \"Consenti sempre\" anche in background"
+        }
+        locationAlwaysButton?.visibility = if (on && !always) View.VISIBLE else View.GONE
+    }
+
+    override fun onResume() {
+        super.onResume()
+        updateLocationStatus()
+        // Con l'app aperta aggiorno la posizione per il meteo
+        if (WidgetSettings.useLocation(this) && WeatherRepository.hasLocationPermission(this)) {
+            WeatherRepository.refreshLocation(this) {
+                lifecycleScope.launch { CalendarWidget.refreshAll(this@MainActivity) }
+            }
+        }
     }
 
     private fun sectionTitle(text: String) = TextView(this).apply {

@@ -16,6 +16,7 @@ object WidgetSettings {
     const val LOCATION = "location"       // seconda riga con luogo o link della riunione
     const val WEATHER = "weather"         // meteo in testata
     const val CITY = "city"               // città per il meteo
+    const val USE_LOCATION = "use_location" // meteo dalla posizione del telefono (la città fa da riserva)
 
     private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -27,6 +28,7 @@ object WidgetSettings {
     fun showLocation(c: Context) = prefs(c).getBoolean(LOCATION, true)
     fun showWeather(c: Context) = prefs(c).getBoolean(WEATHER, true)
     fun city(c: Context): String = prefs(c).getString(CITY, "").orEmpty()
+    fun useLocation(c: Context) = prefs(c).getBoolean(USE_LOCATION, false)
 
     fun setInt(c: Context, key: String, value: Int) = prefs(c).edit().putInt(key, value).apply()
     fun setBool(c: Context, key: String, value: Boolean) = prefs(c).edit().putBoolean(key, value).apply()

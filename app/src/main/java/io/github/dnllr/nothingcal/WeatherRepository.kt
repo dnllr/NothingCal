@@ -1,6 +1,11 @@
 package io.github.dnllr.nothingcal
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationManager
+import android.os.Build
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -9,8 +14,9 @@ import java.net.URL
 import java.net.URLEncoder
 import kotlin.math.roundToInt
 
-// Meteo attuale della città scelta nelle impostazioni, da Open-Meteo
-// (servizio gratuito, senza account né chiave). A Open-Meteo arriva solo il nome della città.
+// Meteo attuale da Open-Meteo (servizio gratuito, senza account né chiave), per la posizione
+// del telefono oppure per la città scelta nelle impostazioni. A Open-Meteo arrivano solo
+// coordinate arrotondate (circa 1 km) o il nome della città.
 data class Weather(val temp: Int, val code: Int, val min: Int, val max: Int)
 
 object WeatherRepository {
@@ -21,26 +27,38 @@ object WeatherRepository {
 
     private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    // Meteo da mostrare in testata, oppure null (meteo spento, città non impostata o dato troppo vecchio)
+    // Meteo da mostrare in testata, oppure null (meteo spento, nessuna posizione/città o dato troppo vecchio)
     suspend fun current(context: Context): Weather? = withContext(Dispatchers.IO) {
         if (!WidgetSettings.showWeather(context)) return@withContext null
-        val city = WidgetSettings.city(context).trim()
-        if (city.isEmpty()) return@withContext null
 
         val p = prefs(context)
         val now = System.currentTimeMillis()
         val time = p.getLong("time", 0)
-        val cached = if (p.getString("for_city", null) == city && p.contains("max"))
+
+        // Dove: posizione del telefono (se attiva), altrimenti la città
+        var coords = locationCoords(context)
+        if (coords == null) {
+            val city = WidgetSettings.city(context).trim()
+            if (city.isEmpty()) return@withContext null
+            if (p.getString("geo_city", null) != city) {
+                try {
+                    geocode(context, city) ?: return@withContext null
+                } catch (e: Exception) {
+                    return@withContext null
+                }
+            }
+            coords = p.getFloat("lat", 0f).toDouble() to p.getFloat("lon", 0f).toDouble()
+        }
+        val lat = round(coords.first)
+        val lon = round(coords.second)
+        val key = "$lat,$lon"
+
+        val cached = if (p.getString("for_key", null) == key && p.contains("max"))
             Weather(p.getInt("temp", 0), p.getInt("code", 0), p.getInt("min", 0), p.getInt("max", 0))
         else null
         if (cached != null && now - time < CACHE_MS) return@withContext cached
 
         try {
-            if (p.getString("geo_city", null) != city) {
-                geocode(context, city) ?: return@withContext null
-            }
-            val lat = p.getFloat("lat", 0f)
-            val lon = p.getFloat("lon", 0f)
             val json = getJson(
                 "https://api.open-meteo.com/v1/forecast?latitude=" + lat + "&longitude=" + lon +
                     "&current=temperature_2m,weather_code" +
@@ -54,12 +72,68 @@ object WeatherRepository {
                 daily.getJSONArray("temperature_2m_min").getDouble(0).roundToInt(),
                 daily.getJSONArray("temperature_2m_max").getDouble(0).roundToInt()
             )
-            p.edit().putString("for_city", city).putInt("temp", w.temp).putInt("code", w.code)
+            p.edit().putString("for_key", key).putInt("temp", w.temp).putInt("code", w.code)
                 .putInt("min", w.min).putInt("max", w.max)
                 .putLong("time", now).apply()
             w
         } catch (e: Exception) {
             if (cached != null && now - time < MAX_AGE_MS) cached else null
+        }
+    }
+
+    // Coordinate arrotondate a 2 decimali (circa 1 km): bastano per il meteo
+    private fun round(v: Double) = Math.round(v * 100) / 100.0
+
+    // ---- Posizione del telefono ----
+
+    fun hasLocationPermission(context: Context) =
+        context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+
+    // Posizione da usare: l'ultima nota al telefono, o quella salvata l'ultima volta.
+    // Senza il permesso "Consenti sempre", in background Android non la dà: resta quella salvata.
+    private fun locationCoords(context: Context): Pair<Double, Double>? {
+        if (!WidgetSettings.useLocation(context) || !hasLocationPermission(context)) return null
+        lastKnown(context)?.let { saveLocation(context, it) }
+        val p = prefs(context)
+        if (!p.contains("loc_lat")) return null
+        return p.getFloat("loc_lat", 0f).toDouble() to p.getFloat("loc_lon", 0f).toDouble()
+    }
+
+    private fun lastKnown(context: Context): Location? = try {
+        val lm = context.getSystemService(LocationManager::class.java)
+        lm.getProviders(true).mapNotNull { lm.getLastKnownLocation(it) }.maxByOrNull { it.time }
+    } catch (e: SecurityException) {
+        null
+    }
+
+    fun saveLocation(context: Context, loc: Location) {
+        prefs(context).edit()
+            .putFloat("loc_lat", loc.latitude.toFloat())
+            .putFloat("loc_lon", loc.longitude.toFloat())
+            .apply()
+    }
+
+    // Chiede al telefono una posizione aggiornata (con l'app aperta) e la salva
+    fun refreshLocation(context: Context, onDone: () -> Unit) {
+        if (!hasLocationPermission(context)) return
+        val lm = context.getSystemService(LocationManager::class.java)
+        try {
+            lastKnown(context)?.let { saveLocation(context, it) }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+            ) {
+                lm.getCurrentLocation(
+                    LocationManager.NETWORK_PROVIDER, null, context.mainExecutor
+                ) { loc ->
+                    if (loc != null) saveLocation(context, loc)
+                    onDone()
+                }
+            } else {
+                onDone()
+            }
+        } catch (e: SecurityException) {
+            // permesso tolto nel frattempo
         }
     }
 
@@ -77,7 +151,6 @@ object WeatherRepository {
             .putString("geo_city", city.trim())
             .putFloat("lat", r.getDouble("latitude").toFloat())
             .putFloat("lon", r.getDouble("longitude").toFloat())
-            .remove("for_city") // nuova città: il meteo salvato non vale più
             .apply()
         place
     }
