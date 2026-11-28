@@ -64,6 +64,7 @@ private const val COMPACT_TEXT_SIZE_SP = 13f // testo nel widget piccolo (solo o
 private const val COMPACT_WIDTH_DP = 200f // sotto questa larghezza il widget mostra solo oggi
 private const val HEADER_SIZE_SP = 12f    // mese e meteo in testata
 private const val ICON_SIZE_DP = 14f      // lato delle icone aggiorna e + in testata
+private const val ICON_GAP_DP = 6f        // spazio tra l'icona aggiorna e il +
 private const val MAX_LINES = 2           // righe massime per titolo evento
 private const val ALL_DAY_LABEL = ""      // testo prima degli eventi di tutto il giorno (es. "24H")
 private const val EMPTY_TEXT = "NULLA DA FARE"
@@ -193,6 +194,7 @@ class CalendarWidget : GlanceAppWidget() {
         val dotColors = WidgetSettings.dotColor(context)
         val soonMinutes = WidgetSettings.soonMinutes(context)
         val showPlace = WidgetSettings.showLocation(context)
+        val showRefresh = WidgetSettings.showRefresh(context)
 
         // Widget stretto (es. 2x2): solo oggi, senza colonna del giorno, testo più grande
         val compact = widthDp < COMPACT_WIDTH_DP
@@ -365,18 +367,20 @@ class CalendarWidget : GlanceAppWidget() {
                 Spacer(modifier = GlanceModifier.defaultWeight())
                 // Meteo a destra, accanto ai tasti
                 if (weatherBitmap != null) Bmp(weatherBitmap)
-                // Tasto aggiorna: ricarica subito eventi e task
-                Box(
-                    modifier = GlanceModifier
-                        .clickable(actionRunCallback<RefreshAction>())
-                        .padding(horizontal = 8.dp)
-                ) {
-                    Bmp(refreshBitmap)
+                // Tasto aggiorna: ricarica subito eventi e task (si può nascondere nelle impostazioni)
+                if (showRefresh) {
+                    Box(
+                        modifier = GlanceModifier
+                            .clickable(actionRunCallback<RefreshAction>())
+                            .padding(start = 8.dp, end = (ICON_GAP_DP / 2).dp)
+                    ) {
+                        Bmp(refreshBitmap)
+                    }
                 }
                 Box(
                     modifier = GlanceModifier
                         .clickable(actionStartActivity(addIntent))
-                        .padding(horizontal = 8.dp)
+                        .padding(start = (if (showRefresh) ICON_GAP_DP / 2 else 8f).dp, end = 8.dp)
                 ) {
                     Bmp(plusBitmap)
                 }

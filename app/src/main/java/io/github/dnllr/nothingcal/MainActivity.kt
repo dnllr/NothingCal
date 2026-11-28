@@ -165,6 +165,9 @@ class MainActivity : ComponentActivity() {
         box.addView(toggle("Meteo in testata", WidgetSettings.showWeather(this)) {
             WidgetSettings.setBool(this, WidgetSettings.WEATHER, it)
         })
+        box.addView(toggle("Icona aggiorna in testata", WidgetSettings.showRefresh(this)) {
+            WidgetSettings.setBool(this, WidgetSettings.SHOW_REFRESH, it)
+        })
 
         // Meteo dalla posizione del telefono
         locationStatus = TextView(this).apply { textSize = 14f }
