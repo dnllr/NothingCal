@@ -2,6 +2,8 @@ package io.github.dnllr.nothingcal
 
 import android.Manifest
 import android.accounts.Account
+import android.appwidget.AppWidgetManager
+import android.content.Intent
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.ContentValues
@@ -63,6 +65,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Aperta come impostazioni del widget (tieni premuto il widget): confermo subito,
+        // così aggiungere il widget funziona anche se esci con "indietro"
+        val widgetId = intent?.getIntExtra(
+            AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID
+        ) ?: AppWidgetManager.INVALID_APPWIDGET_ID
+        if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+            setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId))
+        }
 
         status = TextView(this).apply {
             textSize = 18f

@@ -11,7 +11,7 @@ import kotlin.math.roundToInt
 
 // Meteo attuale della città scelta nelle impostazioni, da Open-Meteo
 // (servizio gratuito, senza account né chiave). A Open-Meteo arriva solo il nome della città.
-data class Weather(val temp: Int, val code: Int)
+data class Weather(val temp: Int, val code: Int, val min: Int, val max: Int)
 
 object WeatherRepository {
 
@@ -30,8 +30,9 @@ object WeatherRepository {
         val p = prefs(context)
         val now = System.currentTimeMillis()
         val time = p.getLong("time", 0)
-        val cached = if (p.getString("for_city", null) == city && p.contains("temp"))
-            Weather(p.getInt("temp", 0), p.getInt("code", 0)) else null
+        val cached = if (p.getString("for_city", null) == city && p.contains("max"))
+            Weather(p.getInt("temp", 0), p.getInt("code", 0), p.getInt("min", 0), p.getInt("max", 0))
+        else null
         if (cached != null && now - time < CACHE_MS) return@withContext cached
 
         try {
@@ -42,11 +43,19 @@ object WeatherRepository {
             val lon = p.getFloat("lon", 0f)
             val json = getJson(
                 "https://api.open-meteo.com/v1/forecast?latitude=" + lat + "&longitude=" + lon +
-                    "&current=temperature_2m,weather_code&timezone=auto"
+                    "&current=temperature_2m,weather_code" +
+                    "&daily=temperature_2m_min,temperature_2m_max&forecast_days=1&timezone=auto"
             )
             val cur = json.getJSONObject("current")
-            val w = Weather(cur.getDouble("temperature_2m").roundToInt(), cur.getInt("weather_code"))
+            val daily = json.getJSONObject("daily")
+            val w = Weather(
+                cur.getDouble("temperature_2m").roundToInt(),
+                cur.getInt("weather_code"),
+                daily.getJSONArray("temperature_2m_min").getDouble(0).roundToInt(),
+                daily.getJSONArray("temperature_2m_max").getDouble(0).roundToInt()
+            )
             p.edit().putString("for_city", city).putInt("temp", w.temp).putInt("code", w.code)
+                .putInt("min", w.min).putInt("max", w.max)
                 .putLong("time", now).apply()
             w
         } catch (e: Exception) {

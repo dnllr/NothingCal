@@ -82,6 +82,7 @@ private const val RED = 0xFFFF2D2D.toInt()
 private const val YELLOW = 0xFFFFD400.toInt() // colore del segno dei task
 private const val GREY = 0xFF808080.toInt()   // eventi di oggi già finiti, task completati, luogo
 private const val SOON_COLOR = YELLOW          // colore di "tra X min"
+private const val WEATHER_COLOR = YELLOW       // colore del meteo in testata
 private val LINE_COLOR = Color(0xFF666666) // linea grigia sotto la testata
 
 private val DUE_FORMAT = DateTimeFormatter.ofPattern("dd/MM") // data originale dei task scaduti
@@ -297,7 +298,7 @@ class CalendarWidget : GlanceAppWidget() {
             }
         }
 
-        // Testata: mese a sinistra (un tocco apre il calendario), meteo, aggiorna e + a destra.
+        // Testata: mese a sinistra (un tocco apre il calendario); meteo, aggiorna e + a destra.
         // Nel widget piccolo al posto del mese c'è il giorno di oggi, in rosso, e niente meteo.
         val headerLabel = if (compact)
             dayLabel(today) + " " + today.month.getDisplayName(TextStyle.SHORT, Locale.ITALIAN).uppercase()
@@ -307,9 +308,10 @@ class CalendarWidget : GlanceAppWidget() {
             context, headerLabel, HEADER_SIZE_SP, if (compact) RED else WHITE,
             DotText.measure(context, headerLabel, HEADER_SIZE_SP)
         )
+        // Meteo: simbolo, temperatura attuale, minima/massima di oggi (es. "☁ 7° 3/11")
         val weatherBitmap = data.weather?.takeIf { !compact }?.let {
-            val text = WeatherRepository.symbol(it.code) + " " + it.temp + "°"
-            DotText.render(context, text, HEADER_SIZE_SP, WHITE, DotText.measure(context, text, HEADER_SIZE_SP))
+            val text = WeatherRepository.symbol(it.code) + " " + it.temp + "° " + it.min + "/" + it.max
+            DotText.render(context, text, HEADER_SIZE_SP, WEATHER_COLOR, DotText.measure(context, text, HEADER_SIZE_SP))
         }
         val plusBitmap = DotText.render(
             context, "+", PLUS_SIZE_SP, WHITE,
@@ -347,8 +349,9 @@ class CalendarWidget : GlanceAppWidget() {
                 ) {
                     Bmp(headerBitmap)
                 }
-                if (weatherBitmap != null) Bmp(weatherBitmap)
                 Spacer(modifier = GlanceModifier.defaultWeight())
+                // Meteo a destra, accanto ai tasti
+                if (weatherBitmap != null) Bmp(weatherBitmap)
                 // Tasto aggiorna: ricarica subito eventi e task
                 Box(
                     modifier = GlanceModifier

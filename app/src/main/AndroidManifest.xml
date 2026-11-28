@@ -31,6 +31,10 @@
 
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Apre le impostazioni tenendo premuto il widget -->
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
         </activity>
         <receiver android:name=".CalendarWidgetReceiver" android:exported="true">
             <intent-filter>
