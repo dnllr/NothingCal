@@ -12,6 +12,11 @@
     <queries>
         <package android:name="com.google.android.calendar" />
         <package android:name="com.google.android.apps.tasks" />
+        <!-- App meteo predefinita (tocco sul meteo nel widget) -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.APP_WEATHER" />
+        </intent>
     </queries>
 
     <application

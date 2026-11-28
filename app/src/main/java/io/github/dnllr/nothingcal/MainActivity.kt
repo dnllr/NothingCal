@@ -165,6 +165,15 @@ class MainActivity : ComponentActivity() {
         ) {
             WidgetSettings.setInt(this, WidgetSettings.SOON, it)
         })
+        box.addView(toggle("\"OGGI\" e \"DOMANI\" al posto del giorno", WidgetSettings.relativeDays(this)) {
+            WidgetSettings.setBool(this, WidgetSettings.RELATIVE_DAYS, it)
+        })
+        box.addView(toggle("Riga tra una settimana e l'altra", WidgetSettings.weekLine(this)) {
+            WidgetSettings.setBool(this, WidgetSettings.WEEK_LINE, it)
+        })
+        box.addView(toggle("Orario di fine degli eventi", WidgetSettings.showEnd(this)) {
+            WidgetSettings.setBool(this, WidgetSettings.SHOW_END, it)
+        })
         box.addView(toggle("Pallino con il colore di Google Calendar", WidgetSettings.dotColor(this)) {
             WidgetSettings.setBool(this, WidgetSettings.DOT_COLOR, it)
         })

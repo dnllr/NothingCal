@@ -13,8 +13,8 @@ android {
         applicationId = "io.github.dnllr.nothingcal"
         minSdk = 26
         targetSdk = 37
-        versionCode = 2       // aumentalo a ogni APK che dai agli amici
-        versionName = "1.1"   // mostrato in fondo all'app
+        versionCode = 3       // aumentalo a ogni APK che dai agli amici
+        versionName = "1.2"   // mostrato in fondo all'app
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -45,8 +45,8 @@ dependencies {
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)
-    implementation("androidx.glance:glance-appwidget:1.1.1")
-    implementation("androidx.work:work-runtime-ktx:2.9.1")
-    implementation("androidx.activity:activity-ktx:1.9.3")
+    implementation("androidx.glance:glance-appwidget:1.2.0")
+    implementation("androidx.work:work-runtime-ktx:2.12.0")
+    implementation("androidx.activity:activity-ktx:1.13.0")
     implementation("com.google.android.gms:play-services-auth:21.6.0")
 }

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.provider.CalendarContract
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -22,6 +23,7 @@ import androidx.glance.ImageProvider
 import androidx.glance.LocalContext
 import androidx.glance.LocalSize
 import androidx.glance.action.ActionParameters
+import androidx.glance.action.actionParametersOf
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetManager
@@ -46,18 +48,16 @@ import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
 import androidx.glance.layout.padding
 import androidx.glance.layout.width
+import androidx.glance.semantics.contentDescription
+import androidx.glance.semantics.semantics
 import androidx.glance.state.PreferencesGlanceStateDefinition
-import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
-import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 // ---- Impostazioni fisse: cambia questi valori per regolare il widget ----
-// (giorni, trasparenza, pallino, "tra X min", luogo e meteo si scelgono nell'app)
+// (giorni, trasparenza, pallino, "tra X min", luogo, meteo, OGGI/DOMANI... si scelgono nell'app)
 private const val TEXT_SIZE_SP = 11f      // testo degli eventi
 private const val PLACE_SIZE_SP = 9f      // seconda riga grigia con luogo o link della riunione
 private const val COMPACT_TEXT_SIZE_SP = 13f // testo nel widget piccolo (solo oggi)
@@ -66,9 +66,7 @@ private const val HEADER_SIZE_SP = 12f    // mese e meteo in testata
 private const val ICON_SIZE_DP = 14f      // lato delle icone aggiorna e + in testata
 private const val ICON_GAP_DP = 6f        // spazio tra l'icona aggiorna e il +
 private const val MAX_LINES = 2           // righe massime per titolo evento
-private const val ALL_DAY_LABEL = ""      // testo prima degli eventi di tutto il giorno (es. "24H")
 private const val EMPTY_TEXT = "NULLA DA FARE"
-private const val NOW_LABEL = "ORA"       // al posto dell'orario per l'evento in corso
 private const val SOON_FORMAT = "tra %d min" // testo a destra del prossimo evento (%d = minuti)
 private const val DAY_GAP_DP = 4f         // spazio tra il giorno e il simbolo
 private const val TASK_MARK = "▸"        // segno prima di ogni task di Google Tasks (deve esistere nel font Ndot 77)
@@ -104,11 +102,15 @@ private const val GREY = 0xFF808080.toInt()   // eventi di oggi già finiti, tas
 private const val SOON_COLOR = YELLOW          // colore di "tra X min"
 private const val WEATHER_COLOR = YELLOW       // colore del meteo in testata
 private val LINE_COLOR = Color(0xFF666666) // linea grigia sotto la testata
-
-private val DUE_FORMAT = DateTimeFormatter.ofPattern("dd/MM") // data originale dei task scaduti
+private val WEEK_LINE_COLOR = Color(0xFF333333) // riga sottile tra una settimana e l'altra
 
 // Cambia a ogni aggiornamento richiesto: fa rileggere i dati anche se il widget è già attivo
 private val REFRESH_KEY = longPreferencesKey("refresh")
+
+// Parametri del tocco sul segno di un task (spunta)
+private val TASK_LIST_KEY = ActionParameters.Key<String>("listId")
+private val TASK_ID_KEY = ActionParameters.Key<String>("taskId")
+private val TASK_DONE_KEY = ActionParameters.Key<Boolean>("done")
 
 // Ogni riga ha colonne: giorno | simbolo | orario | titolo.
 // Il simbolo ha una colonna fissa e centrata, così pallini e triangolini sono allineati;
@@ -126,14 +128,14 @@ private data class WidgetRow(
     val strike: Boolean,  // testo barrato (task completati)
     val intent: Intent?,
     val badge: String? = null, // testo allineato a destra (es. "tra 25 min")
-    val place: String? = null  // seconda riga grigia (luogo o link della riunione)
+    val place: String? = null, // seconda riga grigia (luogo o link della riunione)
+    val task: GTask? = null,   // se è un task: tocco sul ▸ = spunta
+    val weekLine: Boolean = false, // riga di separazione tra settimane (niente testo)
+    val description: String = ""   // cosa legge TalkBack
 )
 
 // Dati letti dal calendario del telefono, da Google Tasks e dal meteo
 private class WidgetData(val events: List<CalEvent>, val tasks: List<GTask>, val weather: Weather?)
-
-// Un evento in un certo giorno; part/parts servono per gli eventi su più giorni (es. 2/5)
-private class DayEvent(val e: CalEvent, val part: Int, val parts: Int)
 
 class CalendarWidget : GlanceAppWidget() {
 
@@ -198,6 +200,9 @@ class CalendarWidget : GlanceAppWidget() {
         val soonMinutes = WidgetSettings.soonMinutes(context)
         val showPlace = WidgetSettings.showLocation(context)
         val showRefresh = WidgetSettings.showRefresh(context)
+        val relativeDays = WidgetSettings.relativeDays(context)
+        val weekLines = WidgetSettings.weekLine(context)
+        val showEnd = WidgetSettings.showEnd(context)
 
         // Widget stretto (es. 2x2): solo oggi, senza colonna del giorno, testo più grande
         val compact = widthDp < COMPACT_WIDTH_DP
@@ -209,7 +214,10 @@ class CalendarWidget : GlanceAppWidget() {
         // Larghezze delle colonne
         val padDp = 8f
         val gapDp = if (compact) 0f else DAY_GAP_DP
-        val leftPx = if (compact) 0 else DotText.measure(context, "MER 88", textSp)
+        val leftPx = if (compact) 0 else maxOf(
+            DotText.measure(context, "MER 88", textSp),
+            if (relativeDays) DotText.measure(context, "DOMANI", textSp) else 0
+        )
         val leftDp = leftPx / density
         val rightPx = ((widthDp - 2 * padDp - leftDp - gapDp - 1f) * density)
             .toInt().coerceAtLeast(60)
@@ -220,53 +228,32 @@ class CalendarWidget : GlanceAppWidget() {
             DotText.inkWidth(context, TASK_MARK, textSp)
         )
         val markPx = glyphPx + DotText.measure(context, " ", textSp)
-        val timePx = DotText.measure(context, "00:00 ", textSp)
+        val timePx = DotText.measure(context, if (showEnd) "00:00-00:00 " else "00:00 ", textSp)
         val afterMarkPx = (rightPx - markPx).coerceAtLeast(40)
         val titlePx = (afterMarkPx - timePx).coerceAtLeast(40)
 
-        // Eventi giorno per giorno. Un evento su più giorni compare in ognuno (es. "2/5").
-        // Gli eventi "tutto il giorno" hanno la fine in UTC ed esclusiva.
-        val eventsByDay = sortedMapOf<LocalDate, MutableList<DayEvent>>()
-        for (e in data.events) {
-            val endDay = if (e.allDay)
-                Instant.ofEpochMilli(e.end).atZone(ZoneOffset.UTC).toLocalDate().minusDays(1)
-            else
-                Instant.ofEpochMilli(maxOf(e.end - 1, e.begin)).atZone(zone).toLocalDate()
-            val lastDay = if (endDay.isBefore(e.day)) e.day else endDay
-            if (lastDay.isBefore(today)) continue // già finito (es. un compleanno di ieri)
-            val parts = (ChronoUnit.DAYS.between(e.day, lastDay) + 1).toInt()
-            var d = if (e.day.isBefore(today)) today else e.day
-            while (!d.isAfter(lastDay) && !d.isAfter(lastShown)) {
-                val part = (ChronoUnit.DAYS.between(e.day, d) + 1).toInt()
-                eventsByDay.getOrPut(d) { mutableListOf() } += DayEvent(e, part, parts)
-                d = d.plusDays(1)
-            }
-        }
-
-        // Task per giorno di scadenza: gli scaduti vanno su oggi; prima da fare, poi completati
-        val tasksByDay = data.tasks
-            .filter { !it.due.isAfter(lastShown) }
-            .groupBy { if (it.due.isBefore(today)) today else it.due }
-
-        // Il prossimo evento che inizia entro soonMinutes: a destra compare "tra X min"
-        val soon = if (soonMinutes <= 0) null else data.events
-            .filter { !it.allDay && it.begin > now && it.begin - now <= soonMinutes * 60_000L }
-            .minByOrNull { it.begin }
-
-        // Giorni da mostrare: quelli con eventi o task, più sempre oggi
-        val days = (eventsByDay.keys + tasksByDay.keys + today)
-            .filter { !it.isAfter(lastShown) }
-            .toSortedSet()
+        // Cosa mostrare giorno per giorno (logica in WidgetLogic, coperta dai test)
+        val plan = WidgetLogic.plan(
+            data.events, data.tasks, today, now, zone, lastShown, soonMinutes, showEnd
+        )
 
         val rows = mutableListOf<WidgetRow>()
-        for (day in days) {
-            val color = if (day == today) RED else WHITE
-            val dayLabel = dayLabel(day)
-            val dayEvents = eventsByDay[day].orEmpty()
-            val dayTasks = tasksByDay[day].orEmpty().sortedBy { it.done }
+        var prevDay: LocalDate? = null
+        for (dp in plan) {
+            val day = dp.day
+            // Riga sottile quando inizia una nuova settimana
+            if (weekLines && !compact && WidgetLogic.newWeek(prevDay, day)) {
+                rows += WidgetRow(day, null, WHITE, WHITE, null, WHITE, textSp, "", "", false, null, weekLine = true)
+            }
+            prevDay = day
 
-            if (dayEvents.isEmpty() && dayTasks.isEmpty()) {
-                rows += WidgetRow(day, dayLabel, color, color, null, color, textSp, "", EMPTY_TEXT, false, null)
+            val color = if (day == today) RED else WHITE
+            val dayLabel = WidgetLogic.dayLabel(day, today, relativeDays)
+            if (dp.isEmpty) {
+                rows += WidgetRow(
+                    day, dayLabel, color, color, null, color, textSp, "", EMPTY_TEXT, false, null,
+                    description = "$dayLabel: nulla da fare"
+                )
                 continue
             }
 
@@ -274,22 +261,9 @@ class CalendarWidget : GlanceAppWidget() {
             var labelDone = false
             fun label(): String? = if (labelDone) null else { labelDone = true; dayLabel }
 
-            for (de in dayEvents) {
-                val e = de.e
-                val ongoing = !e.allDay && e.begin <= now && now < e.end
-                val finished = !e.allDay && e.end <= now
-                val time = when {
-                    ongoing && day == today -> NOW_LABEL
-                    e.allDay || de.part > 1 -> ALL_DAY_LABEL
-                    else -> Instant.ofEpochMilli(e.begin).atZone(zone)
-                        .format(DateTimeFormatter.ofPattern("HH:mm"))
-                }
-                var title = e.title
-                if (de.parts > 1) title += " (" + de.part + "/" + de.parts + ")"
-                val badge = if (e == soon && de.part == 1) {
-                    val minutes = ((e.begin - now + 59_999) / 60_000).coerceAtLeast(1)
-                    String.format(Locale.ITALIAN, SOON_FORMAT, minutes)
-                } else null
+            for (ev in dp.events) {
+                val e = ev.de.e
+                val badge = ev.soonMinutes?.let { String.format(Locale.ITALIAN, SOON_FORMAT, it) }
                 val uri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, e.id)
                 val intent = Intent(Intent.ACTION_VIEW).setData(uri)
                     .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, e.begin)
@@ -298,26 +272,33 @@ class CalendarWidget : GlanceAppWidget() {
                 // Pallino con il colore dell'evento in Google Calendar (reso opaco), oppure
                 // dello stesso colore del testo se il colore è spento nelle impostazioni; grigio se finito
                 val dotColor = when {
-                    finished -> GREY
+                    ev.finished -> GREY
                     dotColors -> (e.color ?: color) or 0xFF000000.toInt()
                     else -> color
                 }
+                val place = if (showPlace && ev.de.part == 1) e.place else null
                 rows += WidgetRow(
-                    day, label(), color, if (finished) GREY else color,
-                    EVENT_MARK, dotColor, markSp, time, title, false, intent, badge,
-                    if (showPlace && de.part == 1) e.place else null
+                    day, label(), color, if (ev.finished) GREY else color,
+                    EVENT_MARK, dotColor, markSp, ev.time, ev.title, false, intent, badge, place,
+                    description = listOfNotNull(
+                        dayLabel, ev.time.ifBlank { "tutto il giorno" }, ev.title, badge, place,
+                        if (ev.finished) "finito" else null
+                    ).joinToString(", ")
                 )
             }
-            // Dopo gli eventi, i task del giorno: un tocco apre il task in Google Tasks
-            // (se manca il link, Google Calendar su quel giorno). I completati sono grigi e barrati,
-            // gli scaduti hanno la data originale tra parentesi.
-            for (t in dayTasks) {
-                val title = if (t.due.isBefore(today)) t.title + " (" + t.due.format(DUE_FORMAT) + ")"
-                else t.title
+            // Dopo gli eventi, i task del giorno: tocco sul ▸ = spunta, tocco sul resto = apre il task
+            // in Google Tasks (se manca il link, Google Calendar su quel giorno).
+            // I completati sono grigi e barrati, gli scaduti hanno la data originale tra parentesi.
+            for (ti in dp.tasks) {
+                val t = ti.task
                 rows += WidgetRow(
                     day, label(), color, if (t.done) GREY else color,
-                    TASK_MARK, if (t.done) GREY else YELLOW, textSp, "", title, t.done,
-                    t.link?.let { openTaskIntent(context, it) } ?: openDayIntent(context, day, zone)
+                    TASK_MARK, if (t.done) GREY else YELLOW, textSp, "", ti.title, t.done,
+                    t.link?.let { openTaskIntent(context, it) } ?: openDayIntent(context, day, zone),
+                    task = t,
+                    description = listOfNotNull(
+                        dayLabel, "attività", ti.title, if (t.done) "completata" else null
+                    ).joinToString(", ")
                 )
             }
         }
@@ -325,17 +306,20 @@ class CalendarWidget : GlanceAppWidget() {
         // Testata: mese a sinistra (un tocco apre il calendario); meteo, aggiorna e + a destra.
         // Nel widget piccolo al posto del mese c'è il giorno di oggi, in rosso, e niente meteo.
         val headerLabel = if (compact)
-            dayLabel(today) + " " + today.month.getDisplayName(TextStyle.SHORT, Locale.ITALIAN).uppercase()
+            WidgetLogic.dayLabel(today, today, false) + " " +
+                today.month.getDisplayName(TextStyle.SHORT, Locale.ITALIAN).uppercase()
         else
             today.month.getDisplayName(TextStyle.FULL, Locale.ITALIAN).uppercase() + " " + today.year
         val headerBitmap = DotText.render(
             context, headerLabel, HEADER_SIZE_SP, if (compact) RED else WHITE,
             DotText.measure(context, headerLabel, HEADER_SIZE_SP)
         )
-        // Meteo: simbolo, temperatura attuale, minima/massima di oggi (es. "☁ 7° 3/11")
-        val weatherBitmap = data.weather?.takeIf { !compact }?.let {
-            val text = WeatherRepository.symbol(it.code) + " " + it.temp + "° " + it.min + "/" + it.max
-            DotText.render(context, text, HEADER_SIZE_SP, WEATHER_COLOR, DotText.measure(context, text, HEADER_SIZE_SP))
+        // Meteo: "☁ 7° 3/11" (ora, minima/massima di oggi). Un tocco apre l'app meteo.
+        val weatherText = data.weather?.takeIf { !compact }?.let {
+            WeatherRepository.symbol(it.code) + " " + it.temp + "° " + it.min + "/" + it.max
+        }
+        val weatherBitmap = weatherText?.let {
+            DotText.render(context, it, HEADER_SIZE_SP, WEATHER_COLOR, DotText.measure(context, it, HEADER_SIZE_SP))
         }
         val plusBitmap = DotText.renderGrid(context, PLUS_ICON, ICON_SIZE_DP, WHITE)
         val refreshBitmap = DotText.renderGrid(context, REFRESH_ICON, ICON_SIZE_DP, WHITE)
@@ -365,11 +349,15 @@ class CalendarWidget : GlanceAppWidget() {
                         .clickable(actionStartActivity(openIntent))
                         .padding(end = 12.dp)
                 ) {
-                    Bmp(headerBitmap)
+                    Bmp(headerBitmap, headerLabel + ", apri il calendario")
                 }
                 Spacer(modifier = GlanceModifier.defaultWeight())
-                // Meteo a destra, accanto ai tasti
-                if (weatherBitmap != null) Bmp(weatherBitmap)
+                // Meteo a destra, accanto ai tasti: un tocco apre l'app meteo
+                if (weatherBitmap != null) {
+                    Box(modifier = GlanceModifier.clickable(actionStartActivity(weatherIntent(context)))) {
+                        Bmp(weatherBitmap, "Meteo " + (weatherText ?: "") + ", apri il meteo")
+                    }
+                }
                 // Tasto aggiorna: ricarica subito eventi e task (si può nascondere nelle impostazioni)
                 if (showRefresh) {
                     Box(
@@ -377,7 +365,7 @@ class CalendarWidget : GlanceAppWidget() {
                             .clickable(actionRunCallback<RefreshAction>())
                             .padding(start = 8.dp, end = (ICON_GAP_DP / 2).dp)
                     ) {
-                        Bmp(refreshBitmap)
+                        Bmp(refreshBitmap, "Aggiorna")
                     }
                 }
                 Box(
@@ -385,7 +373,7 @@ class CalendarWidget : GlanceAppWidget() {
                         .clickable(actionStartActivity(addIntent))
                         .padding(start = (if (showRefresh) ICON_GAP_DP / 2 else 8f).dp, end = 8.dp)
                 ) {
-                    Bmp(plusBitmap)
+                    Bmp(plusBitmap, "Nuovo evento")
                 }
             }
 
@@ -401,7 +389,17 @@ class CalendarWidget : GlanceAppWidget() {
 
             LazyColumn(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
                 items(rows) { r ->
+                    if (r.weekLine) {
+                        // Separatore tra settimane
+                        Box(modifier = GlanceModifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                            Box(
+                                modifier = GlanceModifier.fillMaxWidth().height(1.dp).background(WEEK_LINE_COLOR)
+                            ) {}
+                        }
+                        return@items
+                    }
                     val base = GlanceModifier.fillMaxWidth().padding(vertical = 1.dp)
+                        .semantics { contentDescription = r.description }
                     val mod = if (r.intent != null)
                         base.clickable(actionStartActivity(r.intent))
                     else base
@@ -430,9 +428,28 @@ class CalendarWidget : GlanceAppWidget() {
                         if (r.mark == null) {
                             Bmp(DotText.render(context, r.text, textSp, r.textColor, rightPx, MAX_LINES, fit = true))
                         } else {
-                            Bmp(DotText.renderMark(
+                            val markBmp = DotText.renderMark(
                                 context, r.mark, textSp, r.markSizeSp, r.markColor, glyphPx, markPx
-                            ))
+                            )
+                            val task = r.task
+                            if (task?.id != null && task.listId != null) {
+                                // Tocco sul ▸: segna il task come fatto (o di nuovo da fare)
+                                Box(
+                                    modifier = GlanceModifier.clickable(
+                                        actionRunCallback<ToggleTaskAction>(
+                                            actionParametersOf(
+                                                TASK_LIST_KEY to task.listId,
+                                                TASK_ID_KEY to task.id,
+                                                TASK_DONE_KEY to !task.done
+                                            )
+                                        )
+                                    )
+                                ) {
+                                    Bmp(markBmp, if (task.done) "Segna da fare" else "Segna come fatta")
+                                }
+                            } else {
+                                Bmp(markBmp)
+                            }
                             if (r.time.isNotBlank()) {
                                 Bmp(DotText.render(context, r.time, textSp, r.textColor, timePx))
                             }
@@ -460,10 +477,6 @@ class CalendarWidget : GlanceAppWidget() {
         }
     }
 
-    // Giorno abbreviato, es. "MER 26"
-    private fun dayLabel(day: LocalDate): String =
-        day.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ITALIAN).uppercase() + " " + day.dayOfMonth
-
     // Apre Google Calendar (o, se manca, l'app calendario predefinita) sul giorno indicato.
     // Google non permette di aprire direttamente un singolo task da un'altra app.
     private fun openDayIntent(context: Context, day: LocalDate, zone: ZoneId): Intent {
@@ -479,6 +492,18 @@ class CalendarWidget : GlanceAppWidget() {
         return intent
     }
 
+    // App meteo predefinita del telefono (Android 12+, se un'app meteo si dichiara tale);
+    // altrimenti la ricerca Google "meteo", che mostra le previsioni
+    private fun weatherIntent(context: Context): Intent {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val app = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_WEATHER)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (app.resolveActivity(context.packageManager) != null) return app
+        }
+        return Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=meteo"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+
     // Apre il singolo task: nell'app Google Tasks se c'è e accetta il link, altrimenti nel browser
     private fun openTaskIntent(context: Context, link: String): Intent {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(link))
@@ -488,13 +513,14 @@ class CalendarWidget : GlanceAppWidget() {
         return intent
     }
 
-    // Mostra una bitmap alla sua dimensione reale, senza ingrandirla
+    // Mostra una bitmap alla sua dimensione reale, senza ingrandirla.
+    // description = cosa legge TalkBack (null per le parti già descritte dalla riga)
     @Composable
-    private fun Bmp(bitmap: Bitmap) {
+    private fun Bmp(bitmap: Bitmap, description: String? = null) {
         val d = LocalContext.current.resources.displayMetrics.density
         Image(
             provider = ImageProvider(bitmap),
-            contentDescription = null,
+            contentDescription = description,
             contentScale = ContentScale.Fit,
             modifier = GlanceModifier
                 .width((bitmap.width / d).dp)
@@ -507,5 +533,16 @@ class CalendarWidget : GlanceAppWidget() {
 class RefreshAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         CalendarWidget.refresh(context, glanceId, freshTasks = true)
+    }
+}
+
+// Tocco sul ▸ di un task: lo segna come fatto (o di nuovo da fare) su Google Tasks
+class ToggleTaskAction : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        val listId = parameters[TASK_LIST_KEY] ?: return
+        val taskId = parameters[TASK_ID_KEY] ?: return
+        val done = parameters[TASK_DONE_KEY] ?: true
+        TasksRepository.setDone(context, listId, taskId, done)
+        CalendarWidget.refreshAll(context, freshTasks = true)
     }
 }

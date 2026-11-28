@@ -18,6 +18,9 @@ object WidgetSettings {
     const val CITY = "city"               // città per il meteo
     const val USE_LOCATION = "use_location" // meteo dalla posizione del telefono (la città fa da riserva)
     const val SHOW_REFRESH = "show_refresh" // icona aggiorna in testata
+    const val RELATIVE_DAYS = "relative_days" // "OGGI" e "DOMANI" al posto del giorno abbreviato
+    const val WEEK_LINE = "week_line"     // riga sottile tra una settimana e l'altra
+    const val SHOW_END = "show_end"       // orario di fine degli eventi (es. 20:45-22:30)
 
     private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -31,6 +34,9 @@ object WidgetSettings {
     fun city(c: Context): String = prefs(c).getString(CITY, "").orEmpty()
     fun useLocation(c: Context) = prefs(c).getBoolean(USE_LOCATION, false)
     fun showRefresh(c: Context) = prefs(c).getBoolean(SHOW_REFRESH, true)
+    fun relativeDays(c: Context) = prefs(c).getBoolean(RELATIVE_DAYS, true)
+    fun weekLine(c: Context) = prefs(c).getBoolean(WEEK_LINE, false)
+    fun showEnd(c: Context) = prefs(c).getBoolean(SHOW_END, false)
 
     fun setInt(c: Context, key: String, value: Int) = prefs(c).edit().putInt(key, value).apply()
     fun setBool(c: Context, key: String, value: Boolean) = prefs(c).edit().putBoolean(key, value).apply()

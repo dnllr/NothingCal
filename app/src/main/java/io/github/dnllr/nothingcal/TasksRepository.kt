@@ -29,12 +29,16 @@ data class GTask(
     val due: LocalDate,
     val listTitle: String,
     val link: String? = null,
-    val done: Boolean = false   // completato oggi: nel widget appare barrato
+    val done: Boolean = false,  // completato oggi: nel widget appare barrato
+    val id: String? = null,     // identificativi su Google, per spuntarlo dal widget
+    val listId: String? = null
 )
 
 object TasksRepository {
 
-    private const val SCOPE = "https://www.googleapis.com/auth/tasks.readonly"
+    // Lettura e modifica: la modifica serve per spuntare i task dal widget.
+    // Chi era collegato con il vecchio permesso di sola lettura deve ricollegarsi.
+    private const val SCOPE = "https://www.googleapis.com/auth/tasks"
     private const val PREFS = "nothingcal_tasks"
     private const val KEY_ACCOUNT = "account"
     private const val KEY_CACHE = "cache"
@@ -172,7 +176,8 @@ object TasksRepository {
                 "https://tasks.googleapis.com/tasks/v1/users/@me/lists?maxResults=100", token
             )
             for (l in lists) {
-                val id = URLEncoder.encode(l.getString("id"), "UTF-8")
+                val listId = l.getString("id")
+                val id = URLEncoder.encode(listId, "UTF-8")
                 val listTitle = l.optString("title")
                 val items = getAll(
                     "https://tasks.googleapis.com/tasks/v1/lists/" + id +
@@ -180,7 +185,7 @@ object TasksRepository {
                         "&dueMax=" + URLEncoder.encode(dueMax, "UTF-8"),
                     token
                 )
-                for (t in items) toTask(t, listTitle, false)?.let { out += it }
+                for (t in items) toTask(t, listTitle, listId, false)?.let { out += it }
 
                 // Completati oggi (Google li segna anche come "nascosti").
                 // Se questa richiesta fallisce, i task da fare restano comunque aggiornati.
@@ -194,7 +199,7 @@ object TasksRepository {
                     )
                     for (t in done) {
                         if (t.optString("status") != "completed") continue
-                        toTask(t, listTitle, true)?.let { out += it }
+                        toTask(t, listTitle, listId, true)?.let { out += it }
                     }
                 } catch (e: Exception) {
                     doneError = e.message
@@ -217,13 +222,42 @@ object TasksRepository {
         }
     }
 
-    private fun toTask(t: JSONObject, listTitle: String, done: Boolean): GTask? {
+    private fun toTask(t: JSONObject, listTitle: String, listId: String, done: Boolean): GTask? {
         val title = t.optString("title", "")
         val due = t.optString("due", "")
         if (title.isBlank() || due.length < 10) return null
         val link = t.optString("webViewLink", "").ifBlank { null }
-        return GTask(title, LocalDate.parse(due.substring(0, 10)), listTitle, link, done)
+        val id = t.optString("id", "").ifBlank { null }
+        return GTask(title, LocalDate.parse(due.substring(0, 10)), listTitle, link, done, id, listId)
     }
+
+    // Segna un task come fatto (done = true) o di nuovo da fare. Restituisce false se non riesce
+    // (niente rete, oppure collegamento fatto con il vecchio permesso di sola lettura).
+    suspend fun setDone(context: Context, listId: String, taskId: String, done: Boolean): Boolean =
+        withContext(Dispatchers.IO) {
+            val token = (accessToken(context) as? TokenResult.Ok)?.token ?: return@withContext false
+            val body = if (done) JSONObject().put("status", "completed")
+            else JSONObject().put("status", "needsAction").put("completed", JSONObject.NULL)
+            val url = "https://tasks.googleapis.com/tasks/v1/lists/" +
+                URLEncoder.encode(listId, "UTF-8") + "/tasks/" + URLEncoder.encode(taskId, "UTF-8")
+            val conn = URL(url).openConnection() as HttpURLConnection
+            try {
+                // HttpURLConnection non conosce PATCH: Google accetta POST con questa intestazione
+                conn.requestMethod = "POST"
+                conn.setRequestProperty("X-HTTP-Method-Override", "PATCH")
+                conn.setRequestProperty("Authorization", "Bearer " + token)
+                conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                conn.connectTimeout = 10000
+                conn.readTimeout = 10000
+                conn.doOutput = true
+                conn.outputStream.use { it.write(body.toString().toByteArray()) }
+                conn.responseCode == 200
+            } catch (e: Exception) {
+                false
+            } finally {
+                conn.disconnect()
+            }
+        }
 
     // Legge tutte le pagine di un elenco di Google (al massimo 100 elementi per pagina)
     private fun getAll(url: String, token: String): List<JSONObject> {
@@ -281,6 +315,8 @@ object TasksRepository {
                     .put("l", it.listTitle)
                     .put("w", it.link ?: "")
                     .put("c", it.done)
+                    .put("i", it.id ?: "")
+                    .put("li", it.listId ?: "")
             )
         }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -297,7 +333,9 @@ object TasksRepository {
                 GTask(
                     o.getString("t"), LocalDate.parse(o.getString("d")), o.optString("l"),
                     o.optString("w").ifBlank { null },
-                    o.optBoolean("c", false)
+                    o.optBoolean("c", false),
+                    o.optString("i").ifBlank { null },
+                    o.optString("li").ifBlank { null }
                 )
             }
         } catch (e: Exception) {

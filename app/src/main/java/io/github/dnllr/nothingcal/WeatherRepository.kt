@@ -17,7 +17,10 @@ import kotlin.math.roundToInt
 // Meteo attuale da Open-Meteo (servizio gratuito, senza account né chiave), per la posizione
 // del telefono oppure per la città scelta nelle impostazioni. A Open-Meteo arrivano solo
 // coordinate arrotondate (circa 1 km) o il nome della città.
-data class Weather(val temp: Int, val code: Int, val min: Int, val max: Int)
+data class Weather(
+    val temp: Int, val code: Int, val min: Int, val max: Int,   // oggi: ora, minima, massima
+    val tCode: Int, val tMin: Int, val tMax: Int                 // domani
+)
 
 object WeatherRepository {
 
@@ -53,8 +56,11 @@ object WeatherRepository {
         val lon = round(coords.second)
         val key = "$lat,$lon"
 
-        val cached = if (p.getString("for_key", null) == key && p.contains("max"))
-            Weather(p.getInt("temp", 0), p.getInt("code", 0), p.getInt("min", 0), p.getInt("max", 0))
+        val cached = if (p.getString("for_key", null) == key && p.contains("tmax"))
+            Weather(
+                p.getInt("temp", 0), p.getInt("code", 0), p.getInt("min", 0), p.getInt("max", 0),
+                p.getInt("tcode", 0), p.getInt("tmin", 0), p.getInt("tmax", 0)
+            )
         else null
         if (cached != null && now - time < CACHE_MS) return@withContext cached
 
@@ -62,18 +68,25 @@ object WeatherRepository {
             val json = getJson(
                 "https://api.open-meteo.com/v1/forecast?latitude=" + lat + "&longitude=" + lon +
                     "&current=temperature_2m,weather_code" +
-                    "&daily=temperature_2m_min,temperature_2m_max&forecast_days=1&timezone=auto"
+                    "&daily=weather_code,temperature_2m_min,temperature_2m_max&forecast_days=2&timezone=auto"
             )
             val cur = json.getJSONObject("current")
             val daily = json.getJSONObject("daily")
+            val mins = daily.getJSONArray("temperature_2m_min")
+            val maxs = daily.getJSONArray("temperature_2m_max")
+            val codes = daily.getJSONArray("weather_code")
             val w = Weather(
                 cur.getDouble("temperature_2m").roundToInt(),
                 cur.getInt("weather_code"),
-                daily.getJSONArray("temperature_2m_min").getDouble(0).roundToInt(),
-                daily.getJSONArray("temperature_2m_max").getDouble(0).roundToInt()
+                mins.getDouble(0).roundToInt(),
+                maxs.getDouble(0).roundToInt(),
+                codes.getInt(1),
+                mins.getDouble(1).roundToInt(),
+                maxs.getDouble(1).roundToInt()
             )
             p.edit().putString("for_key", key).putInt("temp", w.temp).putInt("code", w.code)
                 .putInt("min", w.min).putInt("max", w.max)
+                .putInt("tcode", w.tCode).putInt("tmin", w.tMin).putInt("tmax", w.tMax)
                 .putLong("time", now).apply()
             w
         } catch (e: Exception) {
