@@ -100,12 +100,23 @@ object WeatherRepository {
         return p.getFloat("loc_lat", 0f).toDouble() to p.getFloat("loc_lon", 0f).toDouble()
     }
 
-    private fun lastKnown(context: Context): Location? = try {
-        val lm = context.getSystemService(LocationManager::class.java)
-        lm.getProviders(true).mapNotNull { lm.getLastKnownLocation(it) }.maxByOrNull { it.time }
-    } catch (e: SecurityException) {
-        null
+    // Ultima posizione nota tra tutti i fornitori (rete, GPS...): se uno rifiuta, uso gli altri
+    private fun lastKnown(context: Context): Location? {
+        val lm = context.getSystemService(LocationManager::class.java) ?: return null
+        return lm.getProviders(true).mapNotNull { provider ->
+            try {
+                lm.getLastKnownLocation(provider)
+            } catch (e: SecurityException) {
+                null
+            }
+        }.maxByOrNull { it.time }
     }
+
+    // Su Android 8 e 9 non esiste "Consenti sempre": la posizione approssimativa vale già sempre
+    fun hasBackgroundLocation(context: Context): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+            context.checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
 
     fun saveLocation(context: Context, loc: Location) {
         prefs(context).edit()

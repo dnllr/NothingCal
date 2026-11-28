@@ -8,6 +8,7 @@ import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.provider.CalendarContract
 import android.view.View
@@ -54,7 +55,7 @@ class MainActivity : ComponentActivity() {
         if (granted) {
             WidgetSettings.setBool(this, WidgetSettings.USE_LOCATION, true)
             WeatherRepository.refreshLocation(this) {
-                lifecycleScope.launch { CalendarWidget.refreshAll(this@MainActivity) }
+                lifecycleScope.launch { CalendarWidget.refreshAll(this@MainActivity, freshTasks = true) }
             }
         } else {
             WidgetSettings.setBool(this, WidgetSettings.USE_LOCATION, false)
@@ -132,6 +133,11 @@ class MainActivity : ComponentActivity() {
             addView(settingsBox)
             addView(calBox)
             addView(fixBox)
+            addView(TextView(this@MainActivity).apply {
+                textSize = 12f
+                setPadding(0, 60, 0, 0)
+                text = "NothingCal " + appVersion()
+            })
         }
         setContentView(ScrollView(this).apply { addView(column) })
 
@@ -177,8 +183,11 @@ class MainActivity : ComponentActivity() {
         val allowAlways = Button(this).apply {
             text = "Consenti sempre la posizione"
             setOnClickListener {
-                // Da Android 11 si apre la pagina dei permessi: scegli "Consenti sempre"
-                backgroundLocationPermission.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                // Da Android 11 si apre la pagina dei permessi: scegli "Consenti sempre".
+                // (Il pulsante compare solo da Android 10, dove questo permesso esiste.)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    backgroundLocationPermission.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                }
             }
         }
         locationAlwaysButton = allowAlways
@@ -190,7 +199,7 @@ class MainActivity : ComponentActivity() {
             } else {
                 WidgetSettings.setBool(this, WidgetSettings.USE_LOCATION, on)
                 if (on) WeatherRepository.refreshLocation(this) {
-                    lifecycleScope.launch { CalendarWidget.refreshAll(this@MainActivity) }
+                    lifecycleScope.launch { CalendarWidget.refreshAll(this@MainActivity, freshTasks = true) }
                 }
                 updateLocationStatus()
             }
@@ -228,7 +237,7 @@ class MainActivity : ComponentActivity() {
                     } else {
                         WidgetSettings.setString(this@MainActivity, WidgetSettings.CITY, city)
                         cityStatus.text = "Meteo: $found"
-                        CalendarWidget.refreshAll(this@MainActivity)
+                        CalendarWidget.refreshAll(this@MainActivity, freshTasks = true)
                     }
                 }
             }
@@ -245,8 +254,7 @@ class MainActivity : ComponentActivity() {
     private fun updateLocationStatus() {
         if (!::locationStatus.isInitialized) return
         val on = WidgetSettings.useLocation(this) && WeatherRepository.hasLocationPermission(this)
-        val always = checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) ==
-            PackageManager.PERMISSION_GRANTED
+        val always = WeatherRepository.hasBackgroundLocation(this)
         locationStatus.text = when {
             !on -> "Il meteo usa la città qui sotto"
             always -> "Posizione: il meteo segue i tuoi spostamenti"
@@ -276,9 +284,16 @@ class MainActivity : ComponentActivity() {
         // Con l'app aperta aggiorno la posizione per il meteo
         if (WidgetSettings.useLocation(this) && WeatherRepository.hasLocationPermission(this)) {
             WeatherRepository.refreshLocation(this) {
-                lifecycleScope.launch { CalendarWidget.refreshAll(this@MainActivity) }
+                lifecycleScope.launch { CalendarWidget.refreshAll(this@MainActivity, freshTasks = true) }
             }
         }
+    }
+
+    // Versione dell'app (versionName in build.gradle.kts), per sapere quale APK hai
+    private fun appVersion(): String = try {
+        packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+    } catch (e: Exception) {
+        ""
     }
 
     private fun sectionTitle(text: String) = TextView(this).apply {
@@ -304,7 +319,7 @@ class MainActivity : ComponentActivity() {
                 override fun onStartTrackingTouch(sb: SeekBar) {}
                 override fun onStopTrackingTouch(sb: SeekBar) {
                     onSave(sb.progress)
-                    lifecycleScope.launch { CalendarWidget.refreshAll(this@MainActivity) }
+                    lifecycleScope.launch { CalendarWidget.refreshAll(this@MainActivity, freshTasks = true) }
                 }
             })
         }
@@ -323,7 +338,7 @@ class MainActivity : ComponentActivity() {
         setPadding(0, 16, 0, 0)
         setOnCheckedChangeListener { _, checked ->
             onSave(checked)
-            lifecycleScope.launch { CalendarWidget.refreshAll(this@MainActivity) }
+            lifecycleScope.launch { CalendarWidget.refreshAll(this@MainActivity, freshTasks = true) }
         }
     }
 
@@ -352,7 +367,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             TasksRepository.disconnect(this@MainActivity)
             status.text = "Google Tasks: non collegato"
-            CalendarWidget.refreshAll(this@MainActivity)
+            CalendarWidget.refreshAll(this@MainActivity, freshTasks = true)
         }
     }
 
@@ -362,12 +377,12 @@ class MainActivity : ComponentActivity() {
         val saved = TasksRepository.savedAccount(this)
         status.text = if (saved != null) "Google Tasks: collegato (" + saved + ")"
         else "Google Tasks: collegato"
-        lifecycleScope.launch { CalendarWidget.refreshAll(this@MainActivity) }
+        lifecycleScope.launch { CalendarWidget.refreshAll(this@MainActivity, freshTasks = true) }
     }
 
     private fun showCalendars() {
         RefreshWorker.schedule(this) // applica subito la nuova frequenza di aggiornamento
-        lifecycleScope.launch { CalendarWidget.refreshAll(this@MainActivity) }
+        lifecycleScope.launch { CalendarWidget.refreshAll(this@MainActivity, freshTasks = true) }
 
         val hidden = mutableListOf<HiddenCalendar>()
         val active = mutableListOf<Pair<Long, String>>() // calendari visibili e sincronizzati
@@ -415,7 +430,7 @@ class MainActivity : ComponentActivity() {
                 isChecked = id !in hiddenIds
                 setOnCheckedChangeListener { _, checked ->
                     CalendarSettings.setShown(this@MainActivity, id, checked)
-                    lifecycleScope.launch { CalendarWidget.refreshAll(this@MainActivity) }
+                    lifecycleScope.launch { CalendarWidget.refreshAll(this@MainActivity, freshTasks = true) }
                 }
             })
         }

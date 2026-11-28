@@ -167,13 +167,16 @@ class CalendarWidget : GlanceAppWidget() {
             return WidgetData(events, tasks, weather)
         }
 
-        // Aggiorna tutti i widget rileggendo calendario e task
-        suspend fun refreshAll(context: Context) {
+        // Aggiorna tutti i widget rileggendo calendario e task.
+        // freshTasks = scarica subito i task da Google (altrimenti può riusare quelli di pochi minuti fa)
+        suspend fun refreshAll(context: Context, freshTasks: Boolean = false) {
+            if (freshTasks) TasksRepository.requestFresh(context)
             GlanceAppWidgetManager(context).getGlanceIds(CalendarWidget::class.java)
                 .forEach { refresh(context, it) }
         }
 
-        suspend fun refresh(context: Context, id: GlanceId) {
+        suspend fun refresh(context: Context, id: GlanceId, freshTasks: Boolean = false) {
+            if (freshTasks) TasksRepository.requestFresh(context)
             updateAppWidgetState(context, id) { it[REFRESH_KEY] = System.currentTimeMillis() }
             CalendarWidget().update(context, id)
         }
@@ -503,6 +506,6 @@ class CalendarWidget : GlanceAppWidget() {
 // Tocco sul tasto aggiorna: ridisegna il widget rileggendo eventi e task
 class RefreshAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        CalendarWidget.refresh(context, glanceId)
+        CalendarWidget.refresh(context, glanceId, freshTasks = true)
     }
 }

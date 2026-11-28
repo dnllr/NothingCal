@@ -40,6 +40,17 @@ object TasksRepository {
     private const val KEY_CACHE = "cache"
     private const val KEY_DISCONNECTED = "disconnected"
     private const val KEY_SYNC = "last_sync"   // esito dell'ultimo aggiornamento, mostrato nell'app
+    private const val KEY_SYNC_TIME = "last_sync_time" // quando ho scaricato i task l'ultima volta
+    private const val KEY_SYNC_DAYS = "last_sync_days" // per quanti giorni li ho scaricati
+    private const val KEY_FRESH = "fresh"      // prossima lettura: scarica subito, senza usare il ricordo
+    private const val MEMORY_MS = 5 * 60_000L  // riuso i task scaricati da meno di 5 minuti
+
+    // Al prossimo aggiornamento scarica i task anche se li ho appena scaricati
+    // (tasto aggiorna, app aperta, impostazioni cambiate)
+    fun requestFresh(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_FRESH, true).apply()
+    }
 
     // ---- Account e autorizzazione ----
 
@@ -128,6 +139,15 @@ object TasksRepository {
     // quelli da fare e quelli completati oggi
     suspend fun upcoming(context: Context, daysAhead: Int): List<GTask> = withContext(Dispatchers.IO) {
         if (isDisconnected(context)) return@withContext emptyList()
+
+        // Il widget si ridisegna spesso (calendario che cambia, "tra X min"...): se ho scaricato
+        // i task da poco riuso quelli, a meno che sia stato chiesto un aggiornamento vero
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val fresh = prefs.getBoolean(KEY_FRESH, false)
+        val recent = System.currentTimeMillis() - prefs.getLong(KEY_SYNC_TIME, 0) < MEMORY_MS &&
+            prefs.getInt(KEY_SYNC_DAYS, -1) == daysAhead
+        if (!fresh && recent) return@withContext loadCache(context)
+        prefs.edit().putBoolean(KEY_FRESH, false).apply()
         val token = when (val r = accessToken(context)) {
             is TokenResult.Ok -> r.token
             TokenResult.NotAuthorized -> {
@@ -181,6 +201,8 @@ object TasksRepository {
                 }
             }
             saveCache(context, out)
+            prefs.edit().putLong(KEY_SYNC_TIME, System.currentTimeMillis())
+                .putInt(KEY_SYNC_DAYS, daysAhead).apply()
             val todo = out.count { !it.done }
             saveSync(
                 context,
