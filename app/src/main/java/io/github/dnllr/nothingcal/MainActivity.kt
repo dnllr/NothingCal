@@ -44,6 +44,7 @@ class MainActivity : ComponentActivity() {
     private var pendingFix: HiddenCalendar? = null
 
     private lateinit var locationStatus: TextView
+    private lateinit var syncInfo: TextView
     private var locationSwitch: Switch? = null
 
     // Permesso di posizione approssimativa per il meteo
@@ -102,11 +103,12 @@ class MainActivity : ComponentActivity() {
 
         status = TextView(this).apply {
             textSize = 18f
-            val saved = TasksRepository.savedAccount(this@MainActivity)
-            text = if (TasksRepository.isDisconnected(this@MainActivity))
-                "Google Tasks: non collegato"
-            else if (saved != null) "Google Tasks: collegato (" + saved + ")"
-            else "Google Tasks: non ancora collegato"
+            text = "Google Tasks: verifica in corso..." // lo stato vero lo chiedo a Google in onResume
+        }
+        // Esito dell'ultimo aggiornamento dei task (utile se qualcosa non compare)
+        syncInfo = TextView(this).apply {
+            textSize = 13f
+            text = TasksRepository.lastSync(this@MainActivity) ?: ""
         }
         val button = Button(this).apply {
             text = "Collega Google Tasks"
@@ -124,6 +126,7 @@ class MainActivity : ComponentActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(40, 80, 40, 40)
             addView(status)
+            addView(syncInfo)
             addView(button)
             addView(disconnectButton)
             addView(settingsBox)
@@ -252,9 +255,24 @@ class MainActivity : ComponentActivity() {
         locationAlwaysButton?.visibility = if (on && !always) View.VISIBLE else View.GONE
     }
 
+    // Chiede a Google se l'autorizzazione è attiva (l'email non sempre viene comunicata)
+    private fun refreshTasksStatus() {
+        lifecycleScope.launch {
+            val connected = TasksRepository.checkConnected(this@MainActivity)
+            val saved = TasksRepository.savedAccount(this@MainActivity)
+            status.text = when (connected) {
+                true -> if (saved != null) "Google Tasks: collegato ($saved)" else "Google Tasks: collegato"
+                false -> "Google Tasks: non collegato"
+                null -> "Google Tasks: stato non verificabile (nessuna connessione)"
+            }
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        refreshTasksStatus()
         updateLocationStatus()
+        if (::syncInfo.isInitialized) syncInfo.text = TasksRepository.lastSync(this) ?: ""
         // Con l'app aperta aggiorno la posizione per il meteo
         if (WidgetSettings.useLocation(this) && WeatherRepository.hasLocationPermission(this)) {
             WeatherRepository.refreshLocation(this) {

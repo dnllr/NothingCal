@@ -16,6 +16,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.time.LocalDate
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 import java.time.ZoneId
 import java.time.ZoneOffset
 import kotlin.coroutines.resume
@@ -37,6 +39,7 @@ object TasksRepository {
     private const val KEY_ACCOUNT = "account"
     private const val KEY_CACHE = "cache"
     private const val KEY_DISCONNECTED = "disconnected"
+    private const val KEY_SYNC = "last_sync"   // esito dell'ultimo aggiornamento, mostrato nell'app
 
     // ---- Account e autorizzazione ----
 
@@ -108,6 +111,17 @@ object TasksRepository {
         }
     }
 
+    // Stato del collegamento chiesto a Google: true = autorizzato, false = da collegare,
+    // null = non si sa (es. niente rete)
+    suspend fun checkConnected(context: Context): Boolean? {
+        if (isDisconnected(context)) return false
+        return when (accessToken(context)) {
+            is TokenResult.Ok -> true
+            TokenResult.NotAuthorized -> false
+            TokenResult.Failed -> null
+        }
+    }
+
     // ---- Lettura dei task ----
 
     // Task con scadenza entro daysAhead giorni (anche quelli già scaduti), di tutte le liste:
@@ -116,8 +130,14 @@ object TasksRepository {
         if (isDisconnected(context)) return@withContext emptyList()
         val token = when (val r = accessToken(context)) {
             is TokenResult.Ok -> r.token
-            TokenResult.NotAuthorized -> return@withContext emptyList()
-            TokenResult.Failed -> return@withContext loadCache(context) // senza rete: ultimo elenco
+            TokenResult.NotAuthorized -> {
+                saveSync(context, "autorizzazione scaduta o revocata: ricollega Google Tasks")
+                return@withContext emptyList()
+            }
+            TokenResult.Failed -> {
+                saveSync(context, "nessuna connessione, uso l'ultimo elenco salvato")
+                return@withContext loadCache(context) // senza rete: ultimo elenco
+            }
         }
         try {
             // Google salva la scadenza come "giorno T00:00Z": il limite va dato in UTC
@@ -126,6 +146,7 @@ object TasksRepository {
             // Inizio di oggi, per i task completati oggi
             val completedMin = LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toString()
             val out = mutableListOf<GTask>()
+            var doneError: String? = null
 
             val lists = getAll(
                 "https://tasks.googleapis.com/tasks/v1/users/@me/lists?maxResults=100", token
@@ -141,23 +162,35 @@ object TasksRepository {
                 )
                 for (t in items) toTask(t, listTitle, false)?.let { out += it }
 
-                // Completati oggi (Google li segna anche come "nascosti")
-                val done = getAll(
-                    "https://tasks.googleapis.com/tasks/v1/lists/" + id +
-                        "/tasks?showCompleted=true&showHidden=true&maxResults=100" +
-                        "&completedMin=" + URLEncoder.encode(completedMin, "UTF-8") +
-                        "&dueMax=" + URLEncoder.encode(dueMax, "UTF-8"),
-                    token
-                )
-                for (t in done) {
-                    if (t.optString("status") != "completed") continue
-                    toTask(t, listTitle, true)?.let { out += it }
+                // Completati oggi (Google li segna anche come "nascosti").
+                // Se questa richiesta fallisce, i task da fare restano comunque aggiornati.
+                try {
+                    val done = getAll(
+                        "https://tasks.googleapis.com/tasks/v1/lists/" + id +
+                            "/tasks?showCompleted=true&showHidden=true&maxResults=100" +
+                            "&completedMin=" + URLEncoder.encode(completedMin, "UTF-8") +
+                            "&dueMax=" + URLEncoder.encode(dueMax, "UTF-8"),
+                        token
+                    )
+                    for (t in done) {
+                        if (t.optString("status") != "completed") continue
+                        toTask(t, listTitle, true)?.let { out += it }
+                    }
+                } catch (e: Exception) {
+                    doneError = e.message
                 }
             }
             saveCache(context, out)
+            val todo = out.count { !it.done }
+            saveSync(
+                context,
+                "" + todo + " task da fare in " + lists.size + " liste" +
+                    (doneError?.let { " (completati di oggi non letti: $it)" } ?: "")
+            )
             out
         } catch (e: Exception) {
             // Errore di rete o del server: uso l'ultimo elenco salvato
+            saveSync(context, "errore (" + e.message + "), uso l'ultimo elenco salvato")
             loadCache(context)
         }
     }
@@ -191,7 +224,12 @@ object TasksRepository {
             conn.setRequestProperty("Authorization", "Bearer " + token)
             conn.connectTimeout = 10000
             conn.readTimeout = 10000
-            if (conn.responseCode != 200) throw RuntimeException("HTTP " + conn.responseCode)
+            if (conn.responseCode != 200) {
+                // Nel messaggio metto anche l'inizio della risposta di Google, utile per capire l'errore
+                val body = conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    .replace(Regex("\\s+"), " ").take(120)
+                throw RuntimeException("HTTP " + conn.responseCode + " " + body)
+            }
             return JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
         } finally {
             conn.disconnect()
@@ -199,6 +237,17 @@ object TasksRepository {
     }
 
     // ---- Copia salvata, per quando non c'è rete ----
+
+    // ---- Esito dell'ultimo aggiornamento, per l'app ----
+
+    private fun saveSync(context: Context, text: String) {
+        val time = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_SYNC, "ultimo aggiornamento alle $time: $text").apply()
+    }
+
+    fun lastSync(context: Context): String? =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_SYNC, null)
 
     private fun saveCache(context: Context, tasks: List<GTask>) {
         val arr = JSONArray()
