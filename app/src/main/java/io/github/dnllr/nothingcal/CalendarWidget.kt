@@ -63,7 +63,7 @@ private const val PLACE_SIZE_SP = 9f      // seconda riga grigia con luogo o lin
 private const val COMPACT_TEXT_SIZE_SP = 13f // testo nel widget piccolo (solo oggi)
 private const val COMPACT_WIDTH_DP = 200f // sotto questa larghezza il widget mostra solo oggi
 private const val HEADER_SIZE_SP = 12f    // mese e meteo in testata
-private const val PLUS_SIZE_SP = 14f      // grandezza del +
+private const val ICON_SIZE_DP = 14f      // lato delle icone aggiorna e + in testata
 private const val MAX_LINES = 2           // righe massime per titolo evento
 private const val ALL_DAY_LABEL = ""      // testo prima degli eventi di tutto il giorno (es. "24H")
 private const val EMPTY_TEXT = "NULLA DA FARE"
@@ -72,7 +72,26 @@ private const val SOON_FORMAT = "tra %d min" // testo a destra del prossimo even
 private const val DAY_GAP_DP = 4f         // spazio tra il giorno e il simbolo
 private const val TASK_MARK = "▸"        // segno prima di ogni task di Google Tasks (deve esistere nel font Ndot 77)
 private const val EVENT_MARK = "•"       // pallino prima di ogni evento, colorato come in Google Calendar
-private const val REFRESH_SYMBOL = "○"    // tasto aggiorna in testata (deve esistere nel font Ndot 77)
+
+// Icone della testata, disegnate punto per punto su una griglia 7x7 (X = punto)
+private val REFRESH_ICON = listOf(
+    "..XXX.X",
+    ".X...XX",
+    "X...XXX",
+    "X......",
+    "X.....X",
+    ".X...X.",
+    "..XXX..",
+)
+private val PLUS_ICON = listOf(
+    "...X...",
+    "...X...",
+    "...X...",
+    "XXXXXXX",
+    "...X...",
+    "...X...",
+    "...X...",
+)
 
 private const val GOOGLE_CALENDAR_PACKAGE = "com.google.android.calendar"
 private const val GOOGLE_TASKS_PACKAGE = "com.google.android.apps.tasks"
@@ -313,14 +332,8 @@ class CalendarWidget : GlanceAppWidget() {
             val text = WeatherRepository.symbol(it.code) + " " + it.temp + "° " + it.min + "/" + it.max
             DotText.render(context, text, HEADER_SIZE_SP, WEATHER_COLOR, DotText.measure(context, text, HEADER_SIZE_SP))
         }
-        val plusBitmap = DotText.render(
-            context, "+", PLUS_SIZE_SP, WHITE,
-            DotText.measure(context, "+", PLUS_SIZE_SP)
-        )
-        val refreshBitmap = DotText.render(
-            context, REFRESH_SYMBOL, PLUS_SIZE_SP, WHITE,
-            DotText.measure(context, REFRESH_SYMBOL, PLUS_SIZE_SP)
-        )
+        val plusBitmap = DotText.renderGrid(context, PLUS_ICON, ICON_SIZE_DP, WHITE)
+        val refreshBitmap = DotText.renderGrid(context, REFRESH_ICON, ICON_SIZE_DP, WHITE)
         val addIntent = Intent(Intent.ACTION_INSERT)
             .setData(CalendarContract.Events.CONTENT_URI)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

@@ -116,4 +116,23 @@ object DotText {
         Canvas(bitmap).drawText(mark, x, y, markPaint)
         return bitmap
     }
+
+    // Disegna un'icona a punti da una griglia: ogni "X" è un punto, ogni "." è vuoto.
+    // sizeDp = lato dell'icona; i punti occupano circa l'80% della loro cella.
+    fun renderGrid(context: Context, rows: List<String>, sizeDp: Float, color: Int): Bitmap {
+        val density = context.resources.displayMetrics.density
+        val cols = rows.maxOf { it.length }
+        val side = (sizeDp * density).toInt().coerceAtLeast(cols)
+        val cell = side.toFloat() / maxOf(cols, rows.size)
+        val radius = cell * 0.4f
+        val bitmap = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
+        rows.forEachIndexed { j, row ->
+            row.forEachIndexed { i, ch ->
+                if (ch == 'X') canvas.drawCircle(cell * (i + 0.5f), cell * (j + 0.5f), radius, p)
+            }
+        }
+        return bitmap
+    }
 }
